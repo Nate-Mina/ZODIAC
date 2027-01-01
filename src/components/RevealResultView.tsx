@@ -18,7 +18,6 @@ import {
 import { ZODIAC_META } from '../data/zodiacData';
 import { AnswerValue, StatisticalResult } from '../types';
 import { downloadResultCardPng } from '../utils/shareCardCanvas';
-import { AnswerAlignmentSection } from './AnswerAlignmentSection';
 import { AnswersGrid } from './AnswersGrid';
 
 interface RevealResultViewProps {
@@ -29,6 +28,7 @@ interface RevealResultViewProps {
   subjectName: string;
   birthDate: string;
   onCheckBirthday: (dateStr: string) => void;
+  onSelectAnswer: (questionId: number, val: AnswerValue) => void;
   onRetake: () => void;
   onReviewAnswers: () => void;
   onOpenShareModal: () => void;
@@ -60,6 +60,7 @@ export const RevealResultView: React.FC<RevealResultViewProps> = ({
   subjectName,
   birthDate,
   onCheckBirthday,
+  onSelectAnswer,
   onRetake,
   onReviewAnswers,
   onOpenShareModal,
@@ -118,13 +119,14 @@ export const RevealResultView: React.FC<RevealResultViewProps> = ({
 
   return (
     <section className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-12 sm:pt-12 sm:pb-16 animate-reveal space-y-8">
-      {/* Interactive Top Grid of All Answers */}
+      {/* Interactive Editable Compact List of All Answers */}
       <AnswersGrid
         stats={stats}
         answers={answers}
         effectiveProfiles={effectiveProfiles}
         birthDate={birthDate}
         onCheckBirthday={onCheckBirthday}
+        onSelectAnswer={onSelectAnswer}
       />
 
       {/* Main Shareable Reveal Card */}
@@ -144,6 +146,23 @@ export const RevealResultView: React.FC<RevealResultViewProps> = ({
           </div>
           <div className="text-xs font-mono text-slate-300 tabular-nums mt-2">
             {(topFit?.likelihoodPct || 0).toFixed(0)}% relative likelihood
+          </div>
+          <div className="text-[11px] font-mono text-slate-400 mt-1.5">
+            {stats.isTie ? (
+              <span className="text-amber-300">Tie broken by signature traits</span>
+            ) : stats.confidenceLevel === 'high' ? (
+              <span className="text-emerald-300">
+                High confidence (+{stats.traitLead} trait lead)
+              </span>
+            ) : stats.confidenceLevel === 'moderate' ? (
+              <span className="text-indigo-300">
+                Moderate lead (+{stats.traitLead} traits)
+              </span>
+            ) : (
+              <span className="text-slate-400">
+                Close call (+{stats.traitLead} trait{stats.traitLead === 1 ? '' : 's'})
+              </span>
+            )}
           </div>
         </div>
 
@@ -347,15 +366,6 @@ export const RevealResultView: React.FC<RevealResultViewProps> = ({
           </button>
         </form>
       </div>
-
-      {/* End-of-Quiz Question Alignment Breakdown */}
-      <AnswerAlignmentSection
-        stats={stats}
-        answers={answers}
-        birthDate={birthDate}
-        onCheckBirthday={onCheckBirthday}
-        effectiveProfiles={effectiveProfiles}
-      />
 
       {/* Secondary Actions */}
       <div className="flex flex-wrap items-center justify-between gap-4 text-sm px-1">

@@ -49,7 +49,9 @@ function applyLikelihoodScores(rankings: SignRanking[]): SignRanking[] {
   }
 
   const maxMatches = Math.max(...rankings.map((r) => r.matches));
-  const beta = 0.55;
+  // Smoothly scale sharpness with coverage so early answers stay humble and full 36-trait results separate clearly.
+  const coverageFactor = Math.min(1, Math.max(0.6, maxEval / QUESTIONS.length));
+  const beta = 0.45 + 0.2 * coverageFactor;
   const weights = rankings.map((r) => Math.exp(beta * (r.matches - maxMatches)));
   const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
 
@@ -89,6 +91,7 @@ export function computeSignRankings(
     const vector = profiles[signName] || ZODIAC_PROFILES[signName];
     let matches = 0;
     let evalCount = 0;
+    let signatureMatches = 0;
 
     QUESTIONS.forEach((q) => {
       const ans = userAnswers.find((a) => a.questionId === q.id);
@@ -96,6 +99,9 @@ export function computeSignRankings(
         evalCount++;
         if (ans.userVal === vector[q.archetypeKey]) {
           matches++;
+          if (q.targetSign === signName) {
+            signatureMatches++;
+          }
         }
       }
     });
@@ -107,6 +113,7 @@ export function computeSignRankings(
       evaluated: evalCount,
       pct,
       likelihoodPct: 0,
+      signatureMatches,
     });
   });
 
@@ -114,6 +121,10 @@ export function computeSignRankings(
   withLikelihood.sort((a, b) => {
     if (b.matches !== a.matches) return b.matches - a.matches;
     if (b.pct !== a.pct) return b.pct - a.pct;
+    // Objective non-alphabetical tie-breaker: signature-trait matches (does not add weight to total score).
+    if ((b.signatureMatches || 0) !== (a.signatureMatches || 0)) {
+      return (b.signatureMatches || 0) - (a.signatureMatches || 0);
+    }
     return a.sign.localeCompare(b.sign);
   });
   return withLikelihood;
@@ -207,6 +218,22 @@ export function computeStatisticalAnalysis(
   const subjectRankIdx = rankings.findIndex((r) => r.sign === primarySign);
   const subjectRank = subjectRankIdx !== -1 ? subjectRankIdx + 1 : 12;
 
+  const first = rankings[0];
+  const second = rankings[1];
+  const traitLead = first && second ? first.matches - second.matches : 0;
+  const confidenceMarginPct =
+    first && second ? Math.max(0, first.likelihoodPct - second.likelihoodPct) : 0;
+  const isTie = Boolean(evaluated > 0 && first && second && first.matches === second.matches);
+
+  let confidenceLevel: 'high' | 'moderate' | 'low' | 'tied' = 'low';
+  if (isTie) {
+    confidenceLevel = 'tied';
+  } else if (evaluated >= 18 && traitLead >= 3) {
+    confidenceLevel = 'high';
+  } else if (evaluated >= 10 && traitLead >= 2) {
+    confidenceLevel = 'moderate';
+  }
+
   return {
     sign: primarySign,
     guessedSign,
@@ -220,9 +247,13 @@ export function computeStatisticalAnalysis(
     userAnswers,
     rankings,
     elementBreakdown,
-    mostSimilar: rankings[0] || { sign: primarySign, matches: 0, evaluated: 0, pct: 0, likelihoodPct: 0 },
+    mostSimilar: first || { sign: primarySign, matches: 0, evaluated: 0, pct: 0, likelihoodPct: 0 },
     leastSimilar: rankings[rankings.length - 1] || { sign: primarySign, matches: 0, evaluated: 0, pct: 0, likelihoodPct: 0 },
     subjectRank,
+    traitLead,
+    confidenceMarginPct,
+    isTie,
+    confidenceLevel,
   };
 }
 

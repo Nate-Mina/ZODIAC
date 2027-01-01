@@ -9,6 +9,7 @@ interface AnswersGridProps {
   effectiveProfiles: Record<string, number[]>;
   birthDate: string;
   onCheckBirthday: (dateStr: string) => void;
+  onSelectAnswer?: (questionId: number, val: AnswerValue) => void;
 }
 
 const ELEMENT_ORDER: Array<'Fire' | 'Earth' | 'Air' | 'Water'> = ['Fire', 'Earth', 'Air', 'Water'];
@@ -19,6 +20,7 @@ export const AnswersGrid: React.FC<AnswersGridProps> = ({
   effectiveProfiles,
   birthDate,
   onCheckBirthday,
+  onSelectAnswer,
 }) => {
   const [birthdayDraft, setBirthdayDraft] = useState<string>(birthDate);
 
@@ -61,7 +63,6 @@ export const AnswersGrid: React.FC<AnswersGridProps> = ({
             if (el) elementCounts[el] = (elementCounts[el] || 0) + 1;
           }
         }
-        // Mention dominant element when clearly tilted (3 of 3 in an element, or strict max >= 2 ahead)
         const sortedEls = ELEMENT_ORDER.map((el) => ({ el, count: elementCounts[el] || 0 })).sort(
           (a, b) => b.count - a.count
         );
@@ -73,8 +74,11 @@ export const AnswersGrid: React.FC<AnswersGridProps> = ({
       return {
         id: q.id,
         title: q.title,
+        optionA: q.optionA,
+        optionB: q.optionB,
         targetSign: q.targetSign,
         traitType: q.traitType,
+        userAnswer,
         choiceCode,
         userText,
         isNoAnswer,
@@ -118,7 +122,8 @@ export const AnswersGrid: React.FC<AnswersGridProps> = ({
           <p className="text-xs text-slate-400">
             <span className="text-emerald-400 font-semibold">Green</span> agrees,{' '}
             <span className="text-rose-400 font-semibold">red</span> disagrees, and{' '}
-            <span className="text-blue-400 font-semibold">blue</span> is no answer — each row shows which signs that choice moves you toward.
+            <span className="text-blue-400 font-semibold">blue</span> is no answer — tap{' '}
+            <span className="font-mono text-slate-200">A / B / —</span> on any row to edit live.
           </p>
         </div>
 
@@ -170,11 +175,11 @@ export const AnswersGrid: React.FC<AnswersGridProps> = ({
         </form>
       )}
 
-      {/* Compact Color-Coded List of All Answers */}
+      {/* Compact Color-Coded Editable List of All Answers */}
       <div
         className="grid grid-cols-1 lg:grid-cols-2 gap-1.5"
         role="list"
-        aria-label={`Compact list of all ${QUESTIONS.length} quiz answers`}
+        aria-label={`Compact editable list of all ${QUESTIONS.length} quiz answers`}
       >
         {rows.map((row) => {
           const rowClasses = row.isNoAnswer
@@ -189,8 +194,8 @@ export const AnswersGrid: React.FC<AnswersGridProps> = ({
               role="listitem"
               className={`rounded-lg border px-2.5 py-2 flex flex-col gap-1 transition-colors ${rowClasses}`}
             >
-              {/* Top line: Q# + Question + Status */}
-              <div className="flex items-start justify-between gap-2">
+              {/* Top line: Q# + Question + Inline Edit Buttons + Status */}
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-baseline gap-1.5 min-w-0">
                   <span className="font-mono text-[10px] font-bold opacity-75 shrink-0 tabular-nums">
                     Q{String(row.id).padStart(2, '0')}
@@ -205,32 +210,79 @@ export const AnswersGrid: React.FC<AnswersGridProps> = ({
                   )}
                 </div>
 
-                <span
-                  className={`shrink-0 inline-flex items-center gap-0.5 text-[10px] font-mono font-bold uppercase tracking-wide ${
-                    row.isNoAnswer
-                      ? 'text-blue-300'
-                      : row.isAgreement
-                      ? 'text-emerald-300'
-                      : 'text-rose-300'
-                  }`}
-                >
-                  {row.isNoAnswer ? (
-                    <>
-                      <Minus className="w-3 h-3" />
-                      <span>No Ans</span>
-                    </>
-                  ) : row.isAgreement ? (
-                    <>
-                      <Check className="w-3 h-3" />
-                      <span>Agree</span>
-                    </>
-                  ) : (
-                    <>
-                      <X className="w-3 h-3" />
-                      <span>Disagree</span>
-                    </>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onSelectAnswer && (
+                    <div
+                      className="inline-flex items-center rounded-md border border-slate-700/80 bg-slate-950/70 p-0.5 text-[10px] font-mono font-bold"
+                      role="group"
+                      aria-label={`Change answer for question ${row.id}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectAnswer(row.id, 1)}
+                        title={`Option A: ${row.optionA}`}
+                        className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                          row.userAnswer === 1
+                            ? 'bg-indigo-500 text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        A
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectAnswer(row.id, 0)}
+                        title={`Option B: ${row.optionB}`}
+                        className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                          row.userAnswer === 0
+                            ? 'bg-purple-500 text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        B
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectAnswer(row.id, 'not_sure')}
+                        title="No answer / skip"
+                        className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                          row.isNoAnswer
+                            ? 'bg-blue-500 text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        —
+                      </button>
+                    </div>
                   )}
-                </span>
+
+                  <span
+                    className={`inline-flex items-center gap-0.5 text-[10px] font-mono font-bold uppercase tracking-wide w-[54px] justify-end ${
+                      row.isNoAnswer
+                        ? 'text-blue-300'
+                        : row.isAgreement
+                        ? 'text-emerald-300'
+                        : 'text-rose-300'
+                    }`}
+                  >
+                    {row.isNoAnswer ? (
+                      <>
+                        <Minus className="w-3 h-3" />
+                        <span>Skip</span>
+                      </>
+                    ) : row.isAgreement ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        <span>Agree</span>
+                      </>
+                    ) : (
+                      <>
+                        <X className="w-3 h-3" />
+                        <span>Miss</span>
+                      </>
+                    )}
+                  </span>
+                </div>
               </div>
 
               {/* Middle line: Chosen answer */}

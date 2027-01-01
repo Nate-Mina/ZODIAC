@@ -11,9 +11,11 @@ import {
   Droplets,
   Wind,
   Mountain,
+  Shuffle,
+  Keyboard,
 } from 'lucide-react';
 import { QUESTIONS, ZODIAC_META } from '../data/zodiacData';
-import { AnswerValue, SignRanking, StatisticalResult, SubjectSummary } from '../types';
+import { AnswerValue, SignRanking, StatisticalResult, SubjectSummary, TraitQuestion } from '../types';
 import { AnswersGrid } from './AnswersGrid';
 
 interface QuizStepperProps {
@@ -43,6 +45,10 @@ interface QuizStepperProps {
   stats: StatisticalResult;
   effectiveProfiles: Record<string, number[]>;
   onCheckBirthday: (dateStr: string) => void;
+  orderedQuestions: TraitQuestion[];
+  isShuffled: boolean;
+  onToggleShuffle: () => void;
+  hasResumedSession?: boolean;
 }
 
 const getElementIcon = (element: string) => {
@@ -87,6 +93,10 @@ export const QuizStepper: React.FC<QuizStepperProps> = ({
   stats,
   effectiveProfiles,
   onCheckBirthday,
+  orderedQuestions,
+  isShuffled,
+  onToggleShuffle,
+  hasResumedSession = false,
 }) => {
   const [showDetails, setShowDetails] = useState(false);
   const [direction, setDirection] = useState<number>(1);
@@ -99,8 +109,10 @@ export const QuizStepper: React.FC<QuizStepperProps> = ({
     }
   }, [currentIndex]);
 
+  const totalQuestions = orderedQuestions.length || QUESTIONS.length;
+
   const navigateToIndex = (targetIdx: number) => {
-    const clamped = Math.max(0, Math.min(QUESTIONS.length - 1, targetIdx));
+    const clamped = Math.max(0, Math.min(totalQuestions - 1, targetIdx));
     if (clamped !== currentIndex) {
       setDirection(clamped > currentIndex ? 1 : -1);
       prevIndexRef.current = clamped;
@@ -108,9 +120,9 @@ export const QuizStepper: React.FC<QuizStepperProps> = ({
     }
   };
 
-  const currentQuestion = QUESTIONS[currentIndex] || QUESTIONS[0];
+  const currentQuestion = orderedQuestions[currentIndex] || orderedQuestions[0] || QUESTIONS[0];
   const selected = answers[currentQuestion.id];
-  const isLast = currentIndex === QUESTIONS.length - 1;
+  const isLast = currentIndex === totalQuestions - 1;
   const guessedMeta = guessedSign ? ZODIAC_META[guessedSign] : null;
   const topFit = rankings[0];
 
@@ -139,6 +151,11 @@ export const QuizStepper: React.FC<QuizStepperProps> = ({
       } else if (e.key === 's' || e.key === 'S') {
         e.preventDefault();
         handleChoose('not_sure');
+      } else if (e.key === 'r' || e.key === 'R') {
+        if (answeredCount > 0) {
+          e.preventDefault();
+          onReveal();
+        }
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         navigateToIndex(currentIndex - 1);
@@ -180,21 +197,35 @@ export const QuizStepper: React.FC<QuizStepperProps> = ({
                 Answer thirty-six grounded questions (three per sign) one card at a time. Watch the live likelihood of each sign update after every answer, then reveal your result card and see which choices aligned with your real sign.
               </p>
 
-              <div className="flex flex-wrap items-center gap-4 pt-1">
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
                   type="button"
                   onClick={onStart}
                   className="px-7 py-3.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold text-sm rounded-xl shadow-lg shadow-indigo-600/25 transition-all flex items-center gap-2 cursor-pointer"
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>{answeredCount > 0 ? 'Continue Quiz' : 'Start Quiz'}</span>
+                  <span>{answeredCount > 0 ? 'Resume Quiz' : 'Start Quiz'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
 
                 <button
                   type="button"
+                  onClick={onToggleShuffle}
+                  aria-pressed={isShuffled}
+                  className={`px-4 py-3.5 rounded-xl border text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
+                    isShuffled
+                      ? 'bg-indigo-950/80 border-indigo-500/60 text-indigo-200'
+                      : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                  }`}
+                >
+                  <Shuffle className="w-3.5 h-3.5" />
+                  <span>{isShuffled ? 'Shuffled: On' : 'Shuffle order'}</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setShowDetails((v) => !v)}
-                  className="px-4 py-3.5 text-sm text-slate-400 hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer"
+                  className="px-3 py-3.5 text-sm text-slate-400 hover:text-white transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
                   <span>{showDetails ? 'Hide optional details' : 'Add name or peer details'}</span>
                   {showDetails ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
@@ -206,7 +237,15 @@ export const QuizStepper: React.FC<QuizStepperProps> = ({
                 <span aria-hidden="true">·</span>
                 <span>Fair 47–50% Option A/B split</span>
                 <span aria-hidden="true">·</span>
-                <span>About 3 minutes</span>
+                <span>Auto-saves progress</span>
+                {hasResumedSession && answeredCount > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-emerald-400 font-medium">
+                      Saved session ready ({answeredCount}/{totalQuestions})
+                    </span>
+                  </>
+                )}
               </div>
             </div>
 
@@ -333,16 +372,16 @@ export const QuizStepper: React.FC<QuizStepperProps> = ({
   }
 
   // ── Active Step-by-Step Quiz Workspace ──────────────────────────────
-  const progressPct = Math.round(((currentIndex + 1) / QUESTIONS.length) * 100);
-  const totalAnsweredCount = QUESTIONS.filter((q) => {
+  const progressPct = Math.round(((currentIndex + 1) / totalQuestions) * 100);
+  const totalAnsweredCount = orderedQuestions.filter((q) => {
     const v = answers[q.id];
     return v === 1 || v === 0 || v === 'not_sure';
   }).length;
-  const allQuestionsAnswered = totalAnsweredCount === QUESTIONS.length;
+  const allQuestionsAnswered = totalAnsweredCount === totalQuestions;
 
   return (
     <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-12 sm:pt-12 sm:pb-16">
-      {/* Top Answers Grid when all questions have been answered */}
+      {/* Top Editable Compact Answers List when all questions have been answered */}
       {allQuestionsAnswered && (
         <div className="mb-8">
           <AnswersGrid
@@ -351,22 +390,40 @@ export const QuizStepper: React.FC<QuizStepperProps> = ({
             effectiveProfiles={effectiveProfiles}
             birthDate={birthDate}
             onCheckBirthday={onCheckBirthday}
+            onSelectAnswer={onSelectAnswer}
           />
         </div>
       )}
 
       {/* Progress Bar */}
       <div className="mb-8 space-y-2.5">
-        <div className="flex items-center justify-between text-xs text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
           <div className="flex items-center gap-2 font-mono tabular-nums">
             <span className="text-indigo-400 font-bold">
-              Question {String(currentIndex + 1).padStart(2, '0')} / {QUESTIONS.length}
+              Step {String(currentIndex + 1).padStart(2, '0')} / {totalQuestions}
             </span>
             <span aria-hidden="true">·</span>
             <span>{answeredCount} answered</span>
+            {hasResumedSession && (
+              <>
+                <span aria-hidden="true" className="hidden sm:inline">·</span>
+                <span className="hidden sm:inline text-emerald-400">Saved locally</span>
+              </>
+            )}
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3.5">
+            <button
+              type="button"
+              onClick={onToggleShuffle}
+              aria-pressed={isShuffled}
+              className={`text-xs flex items-center gap-1 transition-colors cursor-pointer ${
+                isShuffled ? 'text-indigo-300 font-semibold' : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Shuffle className="w-3 h-3" />
+              <span>{isShuffled ? 'Shuffled' : 'Shuffle'}</span>
+            </button>
             {answeredCount >= 3 && (
               <button
                 type="button"
@@ -416,7 +473,7 @@ export const QuizStepper: React.FC<QuizStepperProps> = ({
                       {currentQuestion.id}
                     </span>
                     <span className="text-xs font-mono text-slate-400">
-                      of {QUESTIONS.length} everyday traits
+                      Trait {currentIndex + 1} of {totalQuestions}
                     </span>
                   </div>
 
@@ -547,7 +604,7 @@ export const QuizStepper: React.FC<QuizStepperProps> = ({
 
             {/* Quick Jump Dot Rail */}
             <div className="flex flex-wrap items-center gap-1.5 pt-1" aria-label="Jump to question">
-              {QUESTIONS.map((q, idx) => {
+              {orderedQuestions.map((q, idx) => {
                 const a = answers[q.id];
                 const isAnswered = a === 1 || a === 0 || a === 'not_sure';
                 const isCurrent = idx === currentIndex;
@@ -567,6 +624,39 @@ export const QuizStepper: React.FC<QuizStepperProps> = ({
                   />
                 );
               })}
+            </div>
+
+            {/* Compact Keyboard Shortcut Legend */}
+            <div className="hidden sm:flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
+              <span className="inline-flex items-center gap-1.5 font-mono uppercase tracking-wider text-slate-500">
+                <Keyboard className="w-3.5 h-3.5" />
+                <span>Shortcuts</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-200">A</kbd>
+                <span>/</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-200">1</kbd>
+                <span>Option A</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-200">B</kbd>
+                <span>/</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-200">2</kbd>
+                <span>Option B</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-200">S</kbd>
+                <span>Skip</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-200">←</kbd>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-200">→</kbd>
+                <span>Move</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-200">R</kbd>
+                <span>Reveal</span>
+              </span>
             </div>
           </div>
 

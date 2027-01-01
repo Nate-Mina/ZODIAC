@@ -38,12 +38,112 @@ import { PeerConsensusModal } from './components/PeerConsensusModal';
 import { ShareModal } from './components/ShareModal';
 import { GoogleFormsModal } from './components/GoogleFormsModal';
 import { SignProfilesEditorModal } from './components/SignProfilesEditorModal';
-import { TopThreeCornerBadge } from './components/TopThreeCornerBadge';
 import { ToastContainer, ToastMessage } from './components/Toast';
-import { isSoundMuted, setSoundMuted, playClickSound } from './utils/sound';
+import {
+  SoundMode,
+  getSoundMode,
+  setSoundMode,
+  cycleSoundMode,
+  playClickSound,
+} from './utils/sound';
 
 const LOCAL_SCOREBOARD_KEY = 'zodiac_almanac_accuracy_log_v1';
 const LOCAL_CUSTOM_PROFILES_KEY = 'zodiac_custom_profiles_v1';
+const LOCAL_QUIZ_PROGRESS_KEY = 'zodiac_quiz_progress_v1';
+
+interface SavedQuizProgress {
+  answers: Record<number, AnswerValue>;
+  currentIndex: number;
+  hasStarted: boolean;
+  isRevealed: boolean;
+  birthDate: string;
+  subjectId: string;
+  subjectName: string;
+  raterName: string;
+  relationship: string;
+  questionOrder: number[];
+  isShuffled: boolean;
+}
+
+function buildDefaultOrder(): number[] {
+  return QUESTIONS.map((q) => q.id);
+}
+
+function shuffleIds(ids: number[]): number[] {
+  const arr = [...ids];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function isValidOrder(order: unknown): order is number[] {
+  if (!Array.isArray(order) || order.length !== QUESTIONS.length) return false;
+  const set = new Set(order);
+  return set.size === QUESTIONS.length && QUESTIONS.every((q) => set.has(q.id));
+}
+
+function loadQuizProgress(): SavedQuizProgress | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('subjectId') || params.get('name')) return null;
+    const raw = localStorage.getItem(LOCAL_QUIZ_PROGRESS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedQuizProgress>;
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const cleanAnswers: Record<number, AnswerValue> = {};
+    if (parsed.answers && typeof parsed.answers === 'object') {
+      const validIds = new Set(QUESTIONS.map((q) => q.id));
+      for (const [k, v] of Object.entries(parsed.answers)) {
+        const id = Number(k);
+        if (validIds.has(id) && (v === 1 || v === 0 || v === 'not_sure')) {
+          cleanAnswers[id] = v;
+        }
+      }
+    }
+
+    const questionOrder = isValidOrder(parsed.questionOrder)
+      ? parsed.questionOrder
+      : buildDefaultOrder();
+
+    return {
+      answers: cleanAnswers,
+      currentIndex:
+        typeof parsed.currentIndex === 'number'
+          ? Math.max(0, Math.min(QUESTIONS.length - 1, parsed.currentIndex))
+          : 0,
+      hasStarted: Boolean(parsed.hasStarted),
+      isRevealed: Boolean(parsed.isRevealed && Object.keys(cleanAnswers).length > 0),
+      birthDate: typeof parsed.birthDate === 'string' ? parsed.birthDate : '',
+      subjectId: typeof parsed.subjectId === 'string' && parsed.subjectId ? parsed.subjectId : 'SUBJ-104',
+      subjectName: typeof parsed.subjectName === 'string' ? parsed.subjectName : '',
+      raterName: typeof parsed.raterName === 'string' && parsed.raterName ? parsed.raterName : 'Self',
+      relationship: typeof parsed.relationship === 'string' && parsed.relationship ? parsed.relationship : 'Self',
+      questionOrder,
+      isShuffled: Boolean(parsed.isShuffled),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveQuizProgress(state: SavedQuizProgress): void {
+  try {
+    localStorage.setItem(LOCAL_QUIZ_PROGRESS_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearQuizProgress(): void {
+  try {
+    localStorage.removeItem(LOCAL_QUIZ_PROGRESS_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function loadCustomProfiles(): Record<string, number[]> {
   try {
@@ -96,25 +196,44 @@ function saveLocalAccuracyLog(entries: AccuracyEntry[]): void {
 }
 
 export default function App() {
+  // Initial saved progress (null when opening a shared friend invite URL)
+  const initialProgress = useMemo(() => loadQuizProgress(), []);
+  const [hasResumedSession, setHasResumedSession] = useState<boolean>(() =>
+    Boolean(initialProgress && Object.keys(initialProgress.answers).length > 0)
+  );
+
   // User auth state
   const [user, setUser] = useState<AuthUserProfile | null>(null);
 
   // Quiz flow state
-  const [hasStarted, setHasStarted] = useState<boolean>(false);
-  const [currentIndex, setCurrentIndex] = useState<number>(0);
-  const [isRevealed, setIsRevealed] = useState<boolean>(false);
+  const [hasStarted, setHasStarted] = useState<boolean>(() => initialProgress?.hasStarted || false);
+  const [currentIndex, setCurrentIndex] = useState<number>(() => initialProgress?.currentIndex || 0);
+  const [isRevealed, setIsRevealed] = useState<boolean>(() => initialProgress?.isRevealed || false);
   const [activeNav, setActiveNav] = useState<'quiz' | 'scoreboard' | 'stats'>('quiz');
   const [isStatsExpanded, setIsStatsExpanded] = useState<boolean>(false);
 
+  // Question ordering & shuffle
+  const [questionOrder, setQuestionOrder] = useState<number[]>(() =>
+    initialProgress?.questionOrder || buildDefaultOrder()
+  );
+  const [isShuffled, setIsShuffled] = useState<boolean>(() => initialProgress?.isShuffled || false);
+
+  const orderedQuestions = useMemo(() => {
+    const byId = new Map(QUESTIONS.map((q) => [q.id, q]));
+    return questionOrder.map((id) => byId.get(id)).filter((q): q is typeof QUESTIONS[number] => Boolean(q));
+  }, [questionOrder]);
+
   // Subject & evaluator metadata (optional for users)
-  const [subjectId, setSubjectId] = useState<string>('SUBJ-104');
-  const [subjectName, setSubjectName] = useState<string>('');
-  const [birthDate, setBirthDate] = useState<string>('');
-  const [raterName, setRaterName] = useState<string>('Self');
-  const [relationship, setRelationship] = useState<string>('Self');
+  const [subjectId, setSubjectId] = useState<string>(() => initialProgress?.subjectId || 'SUBJ-104');
+  const [subjectName, setSubjectName] = useState<string>(() => initialProgress?.subjectName || '');
+  const [birthDate, setBirthDate] = useState<string>(() => initialProgress?.birthDate || '');
+  const [raterName, setRaterName] = useState<string>(() => initialProgress?.raterName || 'Self');
+  const [relationship, setRelationship] = useState<string>(() => initialProgress?.relationship || 'Self');
 
   // Answers map: questionId -> 1 | 0 | 'not_sure'
-  const [answers, setAnswers] = useState<Record<number, AnswerValue>>({});
+  const [answers, setAnswers] = useState<Record<number, AnswerValue>>(
+    () => initialProgress?.answers || {}
+  );
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [lastSavedEvalId, setLastSavedEvalId] = useState<string | null>(null);
 
@@ -135,16 +254,16 @@ export default function App() {
   const [cloudEvaluations, setCloudEvaluations] = useState<EvaluationRecord[]>([]);
   const [localScoreboard, setLocalScoreboard] = useState<AccuracyEntry[]>(() => loadLocalAccuracyLog());
 
-  // Toasts & sound preference
+  // Toasts & sound preference (Normal / Fast / Muted)
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const [soundMuted, setSoundMutedState] = useState<boolean>(() => isSoundMuted());
+  const [soundMode, setSoundModeState] = useState<SoundMode>(() => getSoundMode());
 
-  const handleToggleSound = () => {
-    setSoundMutedState((prev) => {
-      const next = !prev;
-      setSoundMuted(next);
-      if (!next) {
-        playClickSound();
+  const handleCycleSoundMode = () => {
+    setSoundModeState((prev) => {
+      const next = cycleSoundMode(prev);
+      setSoundMode(next);
+      if (next !== 'muted') {
+        playClickSound(next);
       }
       return next;
     });
@@ -160,6 +279,37 @@ export default function App() {
       document.removeEventListener('click', handleGlobalClick, true);
     };
   }, []);
+
+  // Auto-save quiz progress locally so refresh resumes seamlessly
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('subjectId') || params.get('name')) return;
+    saveQuizProgress({
+      answers,
+      currentIndex,
+      hasStarted,
+      isRevealed,
+      birthDate,
+      subjectId,
+      subjectName,
+      raterName,
+      relationship,
+      questionOrder,
+      isShuffled,
+    });
+  }, [
+    answers,
+    currentIndex,
+    hasStarted,
+    isRevealed,
+    birthDate,
+    subjectId,
+    subjectName,
+    raterName,
+    relationship,
+    questionOrder,
+    isShuffled,
+  ]);
 
   const addToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
     const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -428,9 +578,45 @@ export default function App() {
     return evalId;
   };
 
-  // Answer handler
+  // Answer handler (also keeps local scoreboard entry synced when editing after reveal)
   const handleSelectAnswer = (qId: number, val: AnswerValue) => {
-    setAnswers((prev) => ({ ...prev, [qId]: val }));
+    setAnswers((prev) => {
+      const next = { ...prev, [qId]: val };
+      if (isRevealed && actualSign && lastSavedEvalId) {
+        const nextNumeric: Record<number, number | null> = {};
+        QUESTIONS.forEach((q) => {
+          const v = next[q.id];
+          if (v === 1) nextNumeric[q.id] = 1;
+          else if (v === 0) nextNumeric[q.id] = 0;
+          else nextNumeric[q.id] = null;
+        });
+        const updatedStats = computeStatisticalAnalysis(actualSign, nextNumeric, effectiveProfiles);
+        logAccuracyEntry(
+          lastSavedEvalId,
+          updatedStats,
+          actualSign,
+          subjectName.trim() || subjectId.trim() || 'Guest'
+        );
+      }
+      return next;
+    });
+  };
+
+  // Toggle question shuffle order (keeps already-answered choices intact)
+  const handleToggleShuffle = () => {
+    setIsShuffled((prev) => {
+      const nextShuffled = !prev;
+      const nextOrder = nextShuffled ? shuffleIds(buildDefaultOrder()) : buildDefaultOrder();
+      setQuestionOrder(nextOrder);
+      setCurrentIndex(0);
+      addToast(
+        nextShuffled
+          ? 'Questions shuffled to reduce order bias.'
+          : 'Restored standard question order.',
+        'info'
+      );
+      return nextShuffled;
+    });
   };
 
   // Big Reveal handler
@@ -564,6 +750,9 @@ export default function App() {
     setHasStarted(false);
     setBirthDate('');
     setLastSavedEvalId(null);
+    setHasResumedSession(false);
+    setQuestionOrder((prev) => (isShuffled ? shuffleIds(buildDefaultOrder()) : buildDefaultOrder() || prev));
+    clearQuizProgress();
     setActiveNav('quiz');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     addToast('Quiz reset.', 'info');
@@ -654,15 +843,10 @@ export default function App() {
         onResetQuiz={handleResetQuiz}
         onSampleFill={handleSampleFill}
         peerEvaluationsCount={subjectEvaluations.length}
-        isSoundMuted={soundMuted}
-        onToggleSound={handleToggleSound}
-      />
-
-      {/* Compact Square Top-Right Badge Showing Top Three Guessed Signs */}
-      <TopThreeCornerBadge
-        rankings={currentStats.rankings}
+        soundMode={soundMode}
+        onCycleSoundMode={handleCycleSoundMode}
+        topRankings={currentStats.rankings}
         answeredCount={currentStats.evaluated}
-        onClick={() => handleNavigate('quiz')}
       />
 
       <main className="flex-1">
@@ -676,6 +860,7 @@ export default function App() {
             subjectName={subjectName}
             birthDate={birthDate}
             onCheckBirthday={handleCheckBirthday}
+            onSelectAnswer={handleSelectAnswer}
             onRetake={handleResetQuiz}
             onReviewAnswers={() => {
               setIsRevealed(false);
@@ -720,6 +905,10 @@ export default function App() {
             stats={currentStats}
             effectiveProfiles={effectiveProfiles}
             onCheckBirthday={handleCheckBirthday}
+            orderedQuestions={orderedQuestions}
+            isShuffled={isShuffled}
+            onToggleShuffle={handleToggleShuffle}
+            hasResumedSession={hasResumedSession}
           />
         )}
 
@@ -771,7 +960,11 @@ export default function App() {
         subjectId={subjectId}
         birthDate={birthDate}
         subjectName={subjectName}
-        calculatedSign={isRevealed ? guessedSign : null}
+        calculatedSign={isRevealed || currentStats.evaluated > 0 ? guessedSign : null}
+        actualSign={actualSign}
+        topPct={currentStats.rankings[0]?.pct || currentStats.observedPct}
+        answeredCount={currentStats.evaluated}
+        rankings={currentStats.rankings}
       />
 
       <PeerConsensusModal
@@ -779,6 +972,8 @@ export default function App() {
         onClose={() => setIsConsensusModalOpen(false)}
         consensus={peerConsensus}
         subjectId={subjectId}
+        currentStats={currentStats}
+        onOpenShareModal={() => setIsShareModalOpen(true)}
       />
 
       <GoogleFormsModal

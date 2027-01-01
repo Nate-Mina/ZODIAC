@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
-import { X, Copy, Check, Send, MessageCircle, Share2 } from 'lucide-react';
-import { QUESTIONS } from '../data/zodiacData';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, Copy, Check, Send, MessageCircle, Share2, Download, Users, Sparkles } from 'lucide-react';
+import { QUESTIONS, ZODIAC_META } from '../data/zodiacData';
+import { SignRanking } from '../types';
+import { downloadResultCardPng, renderResultCardCanvas } from '../utils/shareCardCanvas';
 
 interface ShareModalProps {
   isOpen: boolean;
@@ -9,6 +11,10 @@ interface ShareModalProps {
   birthDate: string;
   subjectName?: string;
   calculatedSign?: string | null;
+  actualSign?: string | null;
+  topPct?: number;
+  answeredCount?: number;
+  rankings?: SignRanking[];
 }
 
 export const ShareModal: React.FC<ShareModalProps> = ({
@@ -17,8 +23,46 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   subjectId,
   subjectName,
   calculatedSign,
+  actualSign = null,
+  topPct = 0,
+  answeredCount = 0,
+  rankings = [],
 }) => {
   const [copied, setCopied] = useState(false);
+  const [shareMode, setShareMode] = useState<'invite' | 'result'>('invite');
+  const [downloaded, setDownloaded] = useState(false);
+  const previewRef = useRef<HTMLCanvasElement | null>(null);
+
+  const hasResult = Boolean(calculatedSign && rankings.length > 0);
+
+  useEffect(() => {
+    if (isOpen && hasResult && shareMode === 'result' && previewRef.current) {
+      const rendered = renderResultCardCanvas({
+        guessedSign: calculatedSign as string,
+        actualSign,
+        topPct,
+        answeredCount,
+        totalQuestions: QUESTIONS.length,
+        rankings,
+        subjectName: subjectName?.trim() || undefined,
+      });
+      const ctx = previewRef.current.getContext('2d');
+      if (ctx) {
+        previewRef.current.width = 270;
+        previewRef.current.height = 338;
+        ctx.clearRect(0, 0, 270, 338);
+        ctx.drawImage(rendered, 0, 0, 270, 338);
+      }
+    }
+  }, [isOpen, hasResult, shareMode, calculatedSign, actualSign, topPct, answeredCount, rankings, subjectName]);
+
+  useEffect(() => {
+    if (isOpen && hasResult) {
+      setShareMode('result');
+    } else if (isOpen) {
+      setShareMode('invite');
+    }
+  }, [isOpen, hasResult]);
 
   if (!isOpen) return null;
 
@@ -28,30 +72,37 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   if (subjectName) params.set('name', subjectName);
   const shareUrl = `${baseUrl}?${params.toString()}`;
 
-  const shareText = calculatedSign
-    ? `Zodiac Sign Guesser predicted ${calculatedSign} for me from ${QUESTIONS.length} balanced everyday choices. Try it without entering your birthday!`
-    : `Take this ${QUESTIONS.length}-question Zodiac quiz about ${subjectName || subjectId || 'me'} and see which sign it guesses!`;
+  const guessedMeta = calculatedSign ? ZODIAC_META[calculatedSign] : null;
+  const shareText =
+    shareMode === 'result' && calculatedSign
+      ? `Zodiac Sign Guesser predicted ${calculatedSign} ${guessedMeta?.symbol || ''} (${topPct.toFixed(0)}% match) for me from ${QUESTIONS.length} balanced questions. Can it guess yours?`
+      : `Rate ${subjectName || subjectId || 'me'} on this blind ${QUESTIONS.length}-question Zodiac quiz and see which sign your answers guess!`;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(shareUrl);
     setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    window.setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleFacebookShare = () => {
-    window.open(
-      `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}&quote=${encodeURIComponent(shareText)}`,
-      'facebook-share-dialog',
-      'width=626,height=436'
-    );
+  const handleCopyMessage = () => {
+    navigator.clipboard.writeText(`${shareText}\n${shareUrl}`);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleMessengerShare = () => {
-    window.open(`fb-messenger://share/?link=${encodeURIComponent(shareUrl)}&app_id=966242223397117`, '_blank');
-  };
-
-  const handleWhatsAppShare = () => {
-    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(`${shareText}\n${shareUrl}`)}`, '_blank');
+  const handleDownloadCard = () => {
+    if (!calculatedSign) return;
+    downloadResultCardPng({
+      guessedSign: calculatedSign,
+      actualSign,
+      topPct,
+      answeredCount,
+      totalQuestions: QUESTIONS.length,
+      rankings,
+      subjectName: subjectName?.trim() || undefined,
+    });
+    setDownloaded(true);
+    window.setTimeout(() => setDownloaded(false), 2200);
   };
 
   const handleNativeShare = async () => {
@@ -59,21 +110,33 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       try {
         await navigator.share({ title: 'Zodiac Sign Guesser', text: shareText, url: shareUrl });
       } catch {
-        handleCopy();
+        handleCopyMessage();
       }
     } else {
-      handleCopy();
+      handleCopyMessage();
     }
   };
 
+  const facebookHref = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+    shareUrl
+  )}&quote=${encodeURIComponent(shareText)}`;
+  const messengerHref = `fb-messenger://share/?link=${encodeURIComponent(
+    shareUrl
+  )}&app_id=966242223397117`;
+  const whatsappHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(
+    `${shareText}\n${shareUrl}`
+  )}`;
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+      <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-5 my-auto">
         <div className="flex items-start justify-between border-b border-slate-800 pb-4">
           <div>
-            <h3 className="text-lg font-bold text-white">Share &amp; Invite Friends</h3>
+            <h3 className="text-lg font-bold text-white">Share &amp; Challenge Friends</h3>
             <p className="text-xs text-slate-400 mt-1">
-              Friends opening this link can take the quiz blind for {subjectName || subjectId || 'this profile'}.
+              {shareMode === 'result'
+                ? 'Share your guess card or challenge friends to beat the quiz blind.'
+                : `Friends opening this link can take the quiz blind for ${subjectName || subjectId || 'this profile'}.`}
             </p>
           </div>
           <button
@@ -86,8 +149,67 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </button>
         </div>
 
+        {/* Mode Toggle when a result exists */}
+        {hasResult && (
+          <div className="grid grid-cols-2 gap-1.5 bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setShareMode('result')}
+              className={`py-2 px-3 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                shareMode === 'result'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Share My Result</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShareMode('invite')}
+              className={`py-2 px-3 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                shareMode === 'invite'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Blind Peer Invite</span>
+            </button>
+          </div>
+        )}
+
+        {/* Live Result Card Thumbnail Preview */}
+        {hasResult && shareMode === 'result' && (
+          <div className="flex flex-col sm:flex-row items-center gap-4 bg-slate-950/70 border border-indigo-500/25 rounded-xl p-3.5">
+            <canvas
+              ref={previewRef}
+              className="w-[108px] h-[135px] rounded-lg border border-slate-800 shadow-lg shrink-0"
+              aria-label="Preview of downloadable result card"
+            />
+            <div className="space-y-2 text-center sm:text-left min-w-0">
+              <div className="text-sm font-bold text-white">
+                {guessedMeta?.symbol} {calculatedSign} · {topPct.toFixed(0)}% match
+              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Download a crisp portrait PNG card to post directly to stories or group chats.
+              </p>
+              <button
+                type="button"
+                onClick={handleDownloadCard}
+                className="px-3.5 py-1.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                {downloaded ? <Check className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                <span>{downloaded ? 'Saved PNG' : 'Download PNG Card'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="space-y-1.5">
-          <label className="text-[11px] font-mono uppercase tracking-wider text-slate-400">Direct link</label>
+          <label className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+            {shareMode === 'result' ? 'Quiz challenge link' : 'Direct peer invite link'}
+          </label>
           <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl p-1.5">
             <input
               type="text"
@@ -107,29 +229,32 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         </div>
 
         <div className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={handleFacebookShare}
+          <a
+            href={facebookHref}
+            target="_blank"
+            rel="noopener noreferrer"
             className="py-2.5 px-3 bg-[#1877F2] hover:bg-[#1877F2]/90 text-white rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
             <span>Facebook</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleMessengerShare}
+          </a>
+          <a
+            href={messengerHref}
+            target="_blank"
+            rel="noopener noreferrer"
             className="py-2.5 px-3 bg-[#0084FF] hover:bg-[#0084FF]/90 text-white rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
             <MessageCircle className="w-3.5 h-3.5" />
             <span>Messenger</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleWhatsAppShare}
+          </a>
+          <a
+            href={whatsappHref}
+            target="_blank"
+            rel="noopener noreferrer"
             className="py-2.5 px-3 bg-[#25D366] hover:bg-[#25D366]/90 text-white rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
             <Send className="w-3.5 h-3.5" />
             <span>WhatsApp</span>
-          </button>
+          </a>
           <button
             type="button"
             onClick={handleNativeShare}

@@ -23,6 +23,7 @@ export interface SignRanking {
   evaluated: number;
   pct: number;
   likelihoodPct: number;
+  signatureMatches?: number;
 }
 
 export interface ElementShare {
@@ -49,6 +50,10 @@ export interface StatisticalResult {
   mostSimilar: SignRanking;
   leastSimilar: SignRanking;
   subjectRank: number; // 1-12
+  traitLead: number;
+  confidenceMarginPct: number;
+  isTie: boolean;
+  confidenceLevel: 'high' | 'moderate' | 'low' | 'tied';
 }
 
 export interface EvaluationRecord {

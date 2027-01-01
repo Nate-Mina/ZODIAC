@@ -13,9 +13,11 @@ import {
   SlidersHorizontal,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
-import { AuthUserProfile } from '../types';
-import { ZODIAC_PROFILES } from '../data/zodiacData';
+import { AuthUserProfile, SignRanking } from '../types';
+import { ZODIAC_META, ZODIAC_PROFILES } from '../data/zodiacData';
+import { SoundMode } from '../utils/sound';
 
 interface HeaderProps {
   activeSection: 'quiz' | 'scoreboard' | 'stats';
@@ -35,8 +37,10 @@ interface HeaderProps {
   onResetQuiz: () => void;
   onSampleFill: (sign?: string) => void;
   peerEvaluationsCount: number;
-  isSoundMuted: boolean;
-  onToggleSound: () => void;
+  soundMode: SoundMode;
+  onCycleSoundMode: () => void;
+  topRankings: SignRanking[];
+  answeredCount: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -57,8 +61,10 @@ export const Header: React.FC<HeaderProps> = ({
   onResetQuiz,
   onSampleFill,
   peerEvaluationsCount,
-  isSoundMuted,
-  onToggleSound,
+  soundMode,
+  onCycleSoundMode,
+  topRankings,
+  answeredCount,
 }) => {
   const [toolsOpen, setToolsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -87,9 +93,17 @@ export const Header: React.FC<HeaderProps> = ({
         : 'text-slate-400 hover:text-slate-100 border-b border-transparent'
     }`;
 
+  const topThree = topRankings.slice(0, 3);
+  const soundLabel =
+    soundMode === 'normal'
+      ? 'Click sound: Normal (click for Fast)'
+      : soundMode === 'fast'
+      ? 'Click sound: Fast (click to Mute)'
+      : 'Click sound: Off (click for Normal)';
+
   return (
     <header className="sticky top-0 z-40 bg-slate-950/90 backdrop-blur-md border-b border-slate-800">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6 sm:gap-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3 sm:gap-5">
         {/* Zone 1: Brand wordmark */}
         <button
           type="button"
@@ -352,24 +366,93 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </nav>
 
-        {/* Zone 3: Sound toggle + primary action */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Zone 3: Top 3 live strip (desktop) + Sound mode toggle + Share */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {/* Inline Top 3 guessed signs on lg+ */}
           <button
             type="button"
-            onClick={onToggleSound}
-            aria-label={isSoundMuted ? 'Unmute click sound' : 'Mute click sound'}
-            title={isSoundMuted ? 'Unmute click sound' : 'Mute click sound'}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/70 transition-colors cursor-pointer"
+            onClick={() => onNavigate('quiz')}
+            title="Top 3 guessed signs (click to jump to top)"
+            className="hidden lg:flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-indigo-500/35 hover:border-indigo-400/70 transition-colors cursor-pointer"
           >
-            {isSoundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            <span className="text-[10px] font-mono uppercase tracking-wider text-indigo-300 font-bold shrink-0">
+              Top 3
+            </span>
+            <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums">
+              {topThree.map((r, idx) => {
+                const meta = ZODIAC_META[r.sign];
+                const isLead = answeredCount > 0 && idx === 0;
+                return (
+                  <span
+                    key={r.sign}
+                    className={`inline-flex items-center gap-0.5 whitespace-nowrap ${
+                      isLead ? 'text-white font-bold' : 'text-slate-300'
+                    }`}
+                  >
+                    <span className={meta?.color || 'text-indigo-300'}>{meta?.symbol}</span>
+                    <span className="hidden xl:inline">{r.sign.slice(0, 3)}</span>
+                    <span className={isLead ? 'text-emerald-400' : 'text-slate-400'}>
+                      {r.likelihoodPct.toFixed(0)}%
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
           </button>
+
+          <button
+            type="button"
+            onClick={onCycleSoundMode}
+            aria-label={soundLabel}
+            title={soundLabel}
+            className="px-2 py-1.5 rounded-lg text-slate-300 hover:text-white bg-slate-900/70 hover:bg-slate-800/80 border border-slate-800 transition-colors cursor-pointer flex items-center gap-1 text-[11px] font-mono"
+          >
+            {soundMode === 'normal' ? (
+              <Volume2 className="w-3.5 h-3.5 text-indigo-400" />
+            ) : soundMode === 'fast' ? (
+              <Zap className="w-3.5 h-3.5 text-amber-400" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5 text-slate-500" />
+            )}
+            <span className="hidden sm:inline capitalize">{soundMode === 'muted' ? 'Off' : soundMode}</span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenShareModal}
-            className="px-4 py-2 text-xs font-bold bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white rounded-lg shadow-md shadow-indigo-600/20 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-3.5 sm:px-4 py-2 text-xs font-bold bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white rounded-lg shadow-md shadow-indigo-600/20 transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             Share
           </button>
+        </div>
+      </div>
+
+      {/* Compact Top 3 sub-bar on mobile/tablet so it never floats over content */}
+      <div className="lg:hidden border-t border-slate-800/80 bg-slate-950/85 px-4 py-1.5">
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-3 text-[11px] font-mono tabular-nums">
+          <span className="text-[10px] uppercase tracking-wider text-indigo-300 font-bold shrink-0">
+            Top 3 {answeredCount > 0 ? 'Live' : ''}
+          </span>
+          <div className="flex items-center gap-3 overflow-x-auto">
+            {topThree.map((r, idx) => {
+              const meta = ZODIAC_META[r.sign];
+              const isLead = answeredCount > 0 && idx === 0;
+              return (
+                <span
+                  key={r.sign}
+                  className={`inline-flex items-center gap-1 whitespace-nowrap ${
+                    isLead ? 'text-white font-bold' : 'text-slate-300'
+                  }`}
+                >
+                  <span className={meta?.color || 'text-indigo-300'}>{meta?.symbol}</span>
+                  <span>{r.sign}</span>
+                  <span className={isLead ? 'text-emerald-400' : 'text-slate-400'}>
+                    {r.likelihoodPct.toFixed(0)}%
+                  </span>
+                </span>
+              );
+            })}
+          </div>
         </div>
       </div>
     </header>
