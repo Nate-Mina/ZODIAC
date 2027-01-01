@@ -38,6 +38,8 @@ import { PeerConsensusModal } from './components/PeerConsensusModal';
 import { ShareModal } from './components/ShareModal';
 import { GoogleFormsModal } from './components/GoogleFormsModal';
 import { SignProfilesEditorModal } from './components/SignProfilesEditorModal';
+import { ResultsExplanationSection } from './components/ResultsExplanationSection';
+import { SubmitActualSignModal } from './components/SubmitActualSignModal';
 import { ToastContainer, ToastMessage } from './components/Toast';
 import {
   SoundMode,
@@ -57,6 +59,7 @@ interface SavedQuizProgress {
   hasStarted: boolean;
   isRevealed: boolean;
   birthDate: string;
+  submittedActualSign?: string | null;
   subjectId: string;
   subjectName: string;
   raterName: string;
@@ -117,6 +120,10 @@ function loadQuizProgress(): SavedQuizProgress | null {
       hasStarted: Boolean(parsed.hasStarted),
       isRevealed: Boolean(parsed.isRevealed && Object.keys(cleanAnswers).length > 0),
       birthDate: typeof parsed.birthDate === 'string' ? parsed.birthDate : '',
+      submittedActualSign:
+        typeof parsed.submittedActualSign === 'string' && parsed.submittedActualSign in ZODIAC_PROFILES
+          ? parsed.submittedActualSign
+          : null,
       subjectId: typeof parsed.subjectId === 'string' && parsed.subjectId ? parsed.subjectId : 'SUBJ-104',
       subjectName: typeof parsed.subjectName === 'string' ? parsed.subjectName : '',
       raterName: typeof parsed.raterName === 'string' && parsed.raterName ? parsed.raterName : 'Self',
@@ -227,6 +234,9 @@ export default function App() {
   const [subjectId, setSubjectId] = useState<string>(() => initialProgress?.subjectId || 'SUBJ-104');
   const [subjectName, setSubjectName] = useState<string>(() => initialProgress?.subjectName || '');
   const [birthDate, setBirthDate] = useState<string>(() => initialProgress?.birthDate || '');
+  const [submittedActualSign, setSubmittedActualSign] = useState<string | null>(
+    () => initialProgress?.submittedActualSign || null
+  );
   const [raterName, setRaterName] = useState<string>(() => initialProgress?.raterName || 'Self');
   const [relationship, setRelationship] = useState<string>(() => initialProgress?.relationship || 'Self');
 
@@ -242,6 +252,8 @@ export default function App() {
   const [isConsensusModalOpen, setIsConsensusModalOpen] = useState<boolean>(false);
   const [isGoogleFormsModalOpen, setIsGoogleFormsModalOpen] = useState<boolean>(false);
   const [isProfilesModalOpen, setIsProfilesModalOpen] = useState<boolean>(false);
+  const [isSubmitSignModalOpen, setIsSubmitSignModalOpen] = useState<boolean>(false);
+  const [isSubmittingActualSign, setIsSubmittingActualSign] = useState<boolean>(false);
 
   // Custom sign profile overrides (stored locally)
   const [customProfiles, setCustomProfiles] = useState<Record<string, number[]>>(() =>
@@ -290,6 +302,7 @@ export default function App() {
       hasStarted,
       isRevealed,
       birthDate,
+      submittedActualSign,
       subjectId,
       subjectName,
       raterName,
@@ -303,6 +316,7 @@ export default function App() {
     hasStarted,
     isRevealed,
     birthDate,
+    submittedActualSign,
     subjectId,
     subjectName,
     raterName,
@@ -375,10 +389,10 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Actual sun sign if birthday provided
+  // Actual sun sign from birthday or direct sign selection
   const actualSign = useMemo(() => {
-    return birthDate ? parseDateToSign(birthDate) : null;
-  }, [birthDate]);
+    return birthDate ? parseDateToSign(birthDate) : submittedActualSign;
+  }, [birthDate, submittedActualSign]);
 
   // Answered count (explicit A, B, or skipped)
   const answeredCount = useMemo(() => {
@@ -440,10 +454,12 @@ export default function App() {
       }
     }
 
-    // Merge cloud evaluations that actually included a real birthday
+    // Merge cloud evaluations that included a real birthday or directly submitted actual sign
     for (const ev of cloudEvaluations) {
-      if (!ev.birthDate || !ev.guessedSign || ev.isGuessed) continue;
-      const realSign = parseDateToSign(ev.birthDate);
+      if (!ev.guessedSign || ev.isGuessed) continue;
+      const realSign =
+        (ev.birthDate ? parseDateToSign(ev.birthDate) : null) ||
+        (ev.calculatedSign && ev.calculatedSign in ZODIAC_PROFILES ? ev.calculatedSign : null);
       if (!realSign) continue;
       const id = ev.id || `${ev.subjectId}_${ev.createdAt}`;
       if (seen.has(id)) continue;
@@ -537,15 +553,21 @@ export default function App() {
   const persistEvaluation = async (
     stats: StatisticalResult,
     bdate: string,
-    overrideId?: string
-  ): Promise<string> => {
-    const realSign = bdate ? parseDateToSign(bdate) : null;
+    overrideId?: string,
+    overrideActualSign?: string | null,
+    overrideName?: string
+  ): Promise<{ evalId: string; savedToCloud: boolean }> => {
+    const realSign =
+      (bdate ? parseDateToSign(bdate) : null) ||
+      (overrideActualSign && overrideActualSign in ZODIAC_PROFILES ? overrideActualSign : null) ||
+      (overrideActualSign === undefined ? submittedActualSign : null);
     const evalId = overrideId || `eval_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const raterUid = user?.uid || `anon_${evalId.slice(-6)}`;
+    const resolvedName = (overrideName !== undefined ? overrideName : subjectName).trim();
     const record: EvaluationRecord = {
       id: evalId,
       subjectId: subjectId.trim() || 'SUBJ-QUIZ',
-      subjectName: subjectName.trim() || subjectId.trim() || 'Guest',
+      subjectName: resolvedName || subjectId.trim() || 'Guest',
       birthDate: bdate || '',
       calculatedSign: realSign || stats.guessedSign,
       guessedSign: stats.guessedSign,
@@ -572,10 +594,11 @@ export default function App() {
 
     try {
       await saveEvaluationToFirestore(record);
+      return { evalId, savedToCloud: true };
     } catch {
       // Offline / guest fallback — still keep local state
+      return { evalId, savedToCloud: false };
     }
-    return evalId;
   };
 
   // Answer handler (also keeps local scoreboard entry synced when editing after reveal)
@@ -630,6 +653,7 @@ export default function App() {
     setIsRevealed(true);
     setHasStarted(true);
     setActiveNav('quiz');
+    setIsSubmitSignModalOpen(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     confetti({
@@ -640,7 +664,7 @@ export default function App() {
     });
 
     setIsSaving(true);
-    const evalId = await persistEvaluation(currentStats, birthDate);
+    const { evalId } = await persistEvaluation(currentStats, birthDate);
     setLastSavedEvalId(evalId);
     setIsSaving(false);
 
@@ -670,6 +694,7 @@ export default function App() {
       return;
     }
     setBirthDate(dateStr);
+    setSubmittedActualSign(realSign);
     const updatedStats = computeStatisticalAnalysis(realSign, numericAnswersMap, effectiveProfiles);
     const evalId = lastSavedEvalId || `eval_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     setLastSavedEvalId(evalId);
@@ -695,8 +720,67 @@ export default function App() {
     }
 
     setIsSaving(true);
-    await persistEvaluation(updatedStats, dateStr, evalId);
+    await persistEvaluation(updatedStats, dateStr, evalId, realSign);
     setIsSaving(false);
+  };
+
+  // Post-quiz popup submission (name + actual Zodiac sign -> Firebase)
+  const handleSubmitActualSign = async ({
+    name,
+    actualSign: chosenSign,
+    birthDate: chosenBirthDate,
+  }: {
+    name: string;
+    actualSign: string;
+    birthDate: string;
+  }) => {
+    const trimmedName = name.trim();
+    const resolvedBirthDate =
+      chosenBirthDate && parseDateToSign(chosenBirthDate) === chosenSign ? chosenBirthDate : '';
+
+    setSubjectName(trimmedName);
+    setBirthDate(resolvedBirthDate);
+    setSubmittedActualSign(chosenSign);
+
+    const updatedStats = computeStatisticalAnalysis(chosenSign, numericAnswersMap, effectiveProfiles);
+    const evalId = lastSavedEvalId || `eval_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    setLastSavedEvalId(evalId);
+
+    logAccuracyEntry(evalId, updatedStats, chosenSign, trimmedName || subjectId.trim() || 'Guest');
+
+    setIsSubmittingActualSign(true);
+    setIsSaving(true);
+    const { savedToCloud } = await persistEvaluation(
+      updatedStats,
+      resolvedBirthDate,
+      evalId,
+      chosenSign,
+      trimmedName
+    );
+    setIsSaving(false);
+    setIsSubmittingActualSign(false);
+    setIsSubmitSignModalOpen(false);
+
+    if (updatedStats.guessedSign.toLowerCase() === chosenSign.toLowerCase()) {
+      confetti({
+        particleCount: 70,
+        spread: 70,
+        origin: { y: 0.5 },
+        colors: ['#34d399', '#6366f1', '#a855f7'],
+      });
+    }
+
+    if (savedToCloud) {
+      addToast(
+        `Saved ${trimmedName} (${chosenSign}) to Firebase and updated the scoreboard.`,
+        'success'
+      );
+    } else {
+      addToast(
+        `Logged ${trimmedName} (${chosenSign}) locally. Could not reach Firebase right now.`,
+        'error'
+      );
+    }
   };
 
   // Fill a sample 100% profile (tucked inside Tools menu)
@@ -710,6 +794,8 @@ export default function App() {
     });
     setAnswers(sampleAnswers);
     setBirthDate('');
+    setSubmittedActualSign(null);
+    setIsSubmitSignModalOpen(false);
     setHasStarted(true);
     setCurrentIndex(QUESTIONS.length - 1);
     setIsRevealed(false);
@@ -749,9 +835,11 @@ export default function App() {
     setIsRevealed(false);
     setHasStarted(false);
     setBirthDate('');
+    setSubmittedActualSign(null);
+    setIsSubmitSignModalOpen(false);
     setLastSavedEvalId(null);
     setHasResumedSession(false);
-    setQuestionOrder((prev) => (isShuffled ? shuffleIds(buildDefaultOrder()) : buildDefaultOrder() || prev));
+    setQuestionOrder(isShuffled ? shuffleIds(buildDefaultOrder()) : buildDefaultOrder());
     clearQuizProgress();
     setActiveNav('quiz');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -925,6 +1013,16 @@ export default function App() {
           onToggleExpand={() => setIsStatsExpanded((v) => !v)}
           answeredCount={currentStats.evaluated}
         />
+
+        {/* Plain-Language Results Explanation */}
+        <ResultsExplanationSection
+          stats={currentStats}
+          answers={answers}
+          effectiveProfiles={effectiveProfiles}
+          actualSignOverride={actualSign}
+          subjectName={subjectName}
+          onOpenSubmitModal={() => setIsSubmitSignModalOpen(true)}
+        />
       </main>
 
       {/* Footer */}
@@ -990,6 +1088,17 @@ export default function App() {
         onResetSign={handleResetCustomSign}
         onResetAll={handleResetAllCustomProfiles}
         onTestSignInQuiz={(sign, vec) => handleSampleFill(sign, vec)}
+      />
+
+      <SubmitActualSignModal
+        isOpen={isSubmitSignModalOpen}
+        onClose={() => setIsSubmitSignModalOpen(false)}
+        guessedSign={guessedSign}
+        initialName={subjectName}
+        initialSign={actualSign}
+        initialBirthDate={birthDate}
+        isSubmitting={isSubmittingActualSign}
+        onSubmit={handleSubmitActualSign}
       />
     </div>
   );
