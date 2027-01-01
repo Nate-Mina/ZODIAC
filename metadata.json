@@ -1,0 +1,8 @@
+{
+  "name": "Remix Zodiac Peer Personality Study",
+  "description": "Double-blind peer personality \u0026 zodiac study survey with chance-adjusted correlation, unique subject and rater IDs, Firebase collection sync, Google and Facebook OAuth, and Google Forms integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
